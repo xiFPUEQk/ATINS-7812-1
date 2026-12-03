@@ -1,7 +1,7 @@
 import http from 'node:http';
 import dotenv from 'dotenv';
 import pg from 'pg';
-import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 dotenv.config({ path: '.env.local' });
@@ -34,6 +34,39 @@ function sendJson(res, statusCode, payload) {
   });
   res.end(JSON.stringify(payload, null, 2));
 }
+/**
+ *
+ * @param {unknown} err
+ * @returns {'NOT_FOUND' | 'AUTH_ERROR' | 'OTHER_ERROR'}
+ */
+function classifyStorageError(err) {
+  const name = err instanceof Error ? err.name : '';
+  const statusCode =
+    typeof err === 'object' &&
+    err !== null &&
+    '$metadata' in err &&
+    typeof err.$metadata === 'object' &&
+    err.$metadata !== null &&
+    'httpStatusCode' in err.$metadata &&
+    typeof err.$metadata.httpStatusCode === 'number'
+      ? err.$metadata.httpStatusCode
+      : undefined;
+
+  if (statusCode === 404 || name === 'NotFound' || name === 'NoSuchKey') {
+    return 'NOT_FOUND';
+  }
+  if (
+    statusCode === 401 ||
+    statusCode === 403 ||
+    name === 'AccessDenied' ||
+    name === 'InvalidAccessKeyId' ||
+    name === 'SignatureDoesNotMatch' ||
+    name === 'Forbidden'
+  ) {
+    return 'AUTH_ERROR';
+  }
+  return 'OTHER_ERROR';
+}
 
 async function getCarsWithImages() {
   const result = await pool.query(`
@@ -41,6 +74,7 @@ async function getCarsWithImages() {
     FROM cars
     ORDER BY id
   `);
+  const bucket = process.env.STORAGE_BUCKET || '';
 
   return Promise.all(
     result.rows.map(async (car) => {
@@ -48,11 +82,38 @@ async function getCarsWithImages() {
       let imageUrl = null;
 
       if (car.image_object_key) {
-        const command = new GetObjectCommand({
-          Bucket: process.env.STORAGE_BUCKET || '',
-          Key: car.image_object_key
-        });
-        imageUrl = await getSignedUrl(storage, command, { expiresIn: 300 });
+        try {
+          await storage.send(
+            new HeadObjectCommand({
+              Bucket: bucket,
+              Key: car.image_object_key
+            })
+          );
+
+          const command = new GetObjectCommand({
+            Bucket: bucket,
+            Key: car.image_object_key
+          });
+          imageUrl = await getSignedUrl(storage, command, { expiresIn: 300 });
+        } catch (err) {
+          const errorType = classifyStorageError(err);
+          const message = err instanceof Error ? err.message : String(err);
+
+          if (errorType === 'NOT_FOUND') {
+            console.warn(
+              `Brak obiektu w Object Storage dla auta ID=${car.id} (key: ${car.image_object_key})`
+            );
+          } else if (errorType === 'AUTH_ERROR') {
+            console.error(
+              `Błąd autoryzacji Object Storage dla auta ID=${car.id}: ${message}`
+            );
+          } else {
+            console.error(
+              `Błąd Object Storage dla auta ID=${car.id}: ${message}`
+            );
+          }
+          imageUrl = null;
+        }
       }
 
       return { ...car, image_url: imageUrl };
@@ -88,7 +149,7 @@ const server = http.createServer(async (req, res) => {
         error: 'Błąd wewnętrzny serwera'
       });
     }
-  }else if (url.pathname === '/api/db-check' && method === 'GET') {
+  } else if (url.pathname === '/api/db-check' && method === 'GET') {
     try {
       const result = await pool.query(
         'SELECT current_database() AS database, current_user AS "user", NOW() AS now;'

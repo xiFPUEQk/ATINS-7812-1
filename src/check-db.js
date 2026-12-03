@@ -29,6 +29,7 @@ async function checkConnection() {
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error('Błąd podczas łączenia z bazą:', message);
+        process.exitCode = 1;
     } finally {
         await pool.end();
         console.log('Pula połączeń została zamknięta.');

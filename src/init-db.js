@@ -28,6 +28,7 @@ async function initDb() {
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error('Błąd:', message);
+        process.exitCode = 1;
     } finally {
         await client.end();
     }

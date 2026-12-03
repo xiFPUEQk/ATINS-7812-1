@@ -25,10 +25,12 @@ async function verifyDb() {
         } else {
             console.log('W bazie brakuje następujących tabel:', missingTables.join(', '));
             console.log('Wniosek: Baza wymaga inicjalizacji (Krok 7).');
+            process.exitCode = 1;
         }
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error('Błąd podczas weryfikacji bazy:', message);
+        process.exitCode = 1;
     } finally {
         await pool.end();
     }

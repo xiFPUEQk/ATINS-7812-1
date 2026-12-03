@@ -24,6 +24,7 @@ async function listCars() {
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error('Błąd podczas odczytu danych:', message);
+        process.exitCode = 1;
     } finally {
         await pool.end();
     }

@@ -14,7 +14,17 @@ function redactPresignedUrl(rawUrl) {
 }
 
 async function runTests() {
-  console.log(`Testowanie: ${BASE_URL}/api/cars\n`);
+  console.log(`[Start] Test REST API: ${BASE_URL}\n`);
+  const healthRes = await fetch(`${BASE_URL}/health`);
+  if (healthRes.status !== 200) {
+    throw new Error(`GET /health: oczekiwano 200, otrzymano ${healthRes.status}`);
+  }
+  const healthBody = await healthRes.json();
+  if (!healthBody || healthBody.status !== 'ok') {
+    throw new Error('GET /health: niepoprawna odpowiedź JSON (brak status: "ok")');
+  }
+  console.log(`[Sukces] GET /health HTTP ${healthRes.status} (${JSON.stringify(healthBody)})`);
+
   const res = await fetch(`${BASE_URL}/api/cars`);
   const contentType = res.headers.get('content-type') || '';
 
@@ -22,7 +32,7 @@ async function runTests() {
     throw new Error(`Oczekiwano status 200, otrzymano: ${res.status}`);
   }
   if (!contentType.includes('application/json')) {
-    throw new Error(`Zly Content-Type: ${contentType}`);
+    throw new Error(`Zły Content-Type: ${contentType}`);
   }
 
   /**
@@ -45,6 +55,16 @@ async function runTests() {
   if (!body || !Array.isArray(body.data)) {
     throw new Error('Odpowiedź JSON nie zawiera tablicy data');
   }
+
+  for (const car of body.data) {
+    if (!car.image_object_key && car.image_url !== null) {
+      throw new Error(`Auto ID=${car.id} bez image_object_key powinno mieć image_url: null`);
+    }
+    if (car.image_url !== null && !car.image_url.startsWith('https://')) {
+      throw new Error(`Auto ID=${car.id} ma niepoprawny format image_url`);
+    }
+  }
+
   console.log(`[Sukces] GET /api/cars HTTP ${res.status} (rekordów: ${body.count})`);
 
   const res404 = await fetch(`${BASE_URL}/api/nie-istnieje`);
@@ -61,18 +81,18 @@ async function runTests() {
 
   const sanitizedSample = {
     count: body.count,
-    data: body.data.slice(0, 2).map((car) => ({
+    data: body.data.map((car) => ({
       ...car,
       image_url: redactPresignedUrl(car.image_url)
     }))
   };
 
-  console.log('Przykładowa odpowiedź JSON: ');
+  console.log('Odpowiedź JSON (wszystkie rekordy, URL zamaskowane):');
   console.log(JSON.stringify(sanitizedSample, null, 2));
 }
 
 runTests().catch((err) => {
   const message = err instanceof Error ? err.message : String(err);
-  console.error('[FAIL] Test REST API nie powiódł się, ', message);
+  console.error('[FAIL] Test REST API nie powiódł się:', message);
   process.exit(1);
 });

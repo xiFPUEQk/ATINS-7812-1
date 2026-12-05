@@ -13,3 +13,8 @@ node_modules/
 # Logi
 *.log
 .neon
+
+# S7
+playwright-report/
+test-results/
+playwright/.auth/
